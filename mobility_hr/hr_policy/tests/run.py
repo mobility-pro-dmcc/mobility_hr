@@ -10,7 +10,11 @@ import unittest
 import frappe
 
 site = sys.argv[1]
-modules = sys.argv[2:] or ["mobility_hr.hr_policy.tests.test_logic", "mobility_hr.hr_policy.tests.test_integration"]
+modules = sys.argv[2:] or [
+	"mobility_hr.hr_policy.tests.test_logic",
+	"mobility_hr.hr_policy.tests.test_integration",
+	"mobility_hr.hr_policy.tests.test_security",
+]
 
 frappe.init(site=site, sites_path="/home/frappe/frappe-bench/sites")
 frappe.connect()

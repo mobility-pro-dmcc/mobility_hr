@@ -5,16 +5,18 @@ from frappe import _
 
 @frappe.whitelist()
 def get_brands():
+	frappe.has_permission("Brand", "read", throw=True)
 	brands = frappe.db.get_all('Brand', pluck='name')
 	return brands
 
 @frappe.whitelist()
-def get_brand_items(brand):
+def get_brand_items(brand: str):
+	frappe.has_permission("Item", "read", throw=True)
 	r = frappe.db.sql('''SELECT DISTINCT i.item_code AS item_code, i.item_name AS item_name FROM ((`tabItem` i
 		INNER JOIN `tabBin` b ON i.item_code = b.item_code
-		AND i.brand = '{0}')
+		AND i.brand = %(brand)s)
 		INNER JOIN `tabWarehouse` w ON b.warehouse = w.name
-		AND w.show_on_portal = 1)'''.format(brand), as_dict=True)
+		AND w.show_on_portal = 1)''', {"brand": brand}, as_dict=True)
 	items = []
 	for d in r:
 		items.append({
@@ -25,11 +27,13 @@ def get_brand_items(brand):
 	return items
 
 @frappe.whitelist()
-def get_item_name(item):
+def get_item_name(item: str):
+	frappe.has_permission("Item", "read", throw=True)
 	return frappe.db.get_value('Item', item, 'item_name')
 
 @frappe.whitelist()
-def get_stock_details(brand, item, qty):
+def get_stock_details(brand: str, item: str, qty):
+	frappe.has_permission("Bin", "read", throw=True)
 	frappe.get_doc({
 		'doctype': 'Stock Report Log',
 		'brand': brand,
