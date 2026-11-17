@@ -3,6 +3,7 @@
 Run with the other suites through tests/run.py (one rolled-back transaction).
 """
 
+import random
 import unittest
 from unittest import mock
 
@@ -142,3 +143,40 @@ class SecurityTests(unittest.TestCase):
 		self.assertNotIn("<img", frappe.db.get_value("Biometric Device", device, "device_info"))
 		device_request("iclock/cdata", "_TSEC0001", xss, query={"table": "OPTIONS"})
 		self.assertNotIn("<img", frappe.db.get_value("Biometric Device", device, "device_info"))
+
+	# F-004: push channel had no rate limit, line cap or timestamp window
+	def test_f004_rate_limit_per_serial_and_ip(self):
+		from mobility_hr.biometric import adms
+
+		push_device()
+		set_push_allowlist(0)
+		ip = "198.51.100.%d" % random.randint(1, 250)  # fresh counter for this run
+		frappe.cache.delete_value(f"rl:iclock:_TSEC0001:{ip}")
+		with mock.patch.object(adms, "RATE_LIMIT_REQUESTS", 3):
+			replies = [device_request("iclock/getrequest", "_TSEC0001", method="GET", ip=ip)[1] for _ in range(4)]
+		self.assertEqual(replies, [200, 200, 200, 429])
+
+	def test_f004_line_cap_and_time_window(self):
+		from mobility_hr.biometric import adms
+
+		device = push_device()
+		set_push_allowlist(0)
+		now = frappe.utils.now_datetime()
+		fmt = lambda d: d.strftime("%Y-%m-%d %H:%M:%S")
+		body = "".join(
+			f"{pin}\t{fmt(ts)}\t0\t1\n"
+			for pin, ts in [
+				("1", now - frappe.utils.datetime.timedelta(days=3)),  # kept
+				("2", now + frappe.utils.datetime.timedelta(days=30)),  # future: dropped
+				("3", now - frappe.utils.datetime.timedelta(days=800)),  # too old: dropped
+			]
+		)
+		self.assertEqual(device_request("iclock/cdata", "_TSEC0001", body, query={"table": "ATTLOG", "Stamp": "77"}), ("OK: 3", 200))
+		self.assertEqual(frappe.db.get_all("Biometric Attendance Log", {"device": device}, pluck="user_id"), ["1"])
+		self.assertEqual(frappe.db.get_value("Biometric Device", device, "attlog_stamp"), "77")
+
+		many = "".join(f"{pin}\t{fmt(now - frappe.utils.datetime.timedelta(hours=pin))}\t0\t1\n" for pin in range(10, 13))
+		with mock.patch.object(adms, "MAX_ATTLOG_LINES", 2):
+			self.assertEqual(device_request("iclock/cdata", "_TSEC0001", many, query={"table": "ATTLOG", "Stamp": "99"}), ("OK: 2", 200))
+		self.assertEqual(frappe.db.count("Biometric Attendance Log", {"device": device}), 3)  # 1 + first 2 lines
+		self.assertEqual(frappe.db.get_value("Biometric Device", device, "attlog_stamp"), "77")  # not advanced

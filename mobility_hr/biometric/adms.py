@@ -21,14 +21,24 @@ picked when creating the device in the desk.
 import ipaddress
 import re
 
+from datetime import timedelta
+
 import frappe
-from frappe.utils import cint, escape_html, now_datetime
+from frappe.utils import cint, escape_html, get_datetime, now_datetime
 from frappe.website.page_renderers.base_renderer import BaseRenderer
 from werkzeug.wrappers import Response
 
 from mobility_hr.biometric.processing import DEVICE_DOCTYPE, PUSH, ingest_records, touch_device
 
 UNKNOWN_DEVICES_CACHE_KEY = "biometric_unregistered_devices"
+
+# Limits on the guest push channel. Set far above what a real device does (a poll every 10 s,
+# at most ~1 punch every 2 s, uploads in batches), so only abuse is affected.
+RATE_LIMIT_REQUESTS = 120  # per serial number + IP address ...
+RATE_LIMIT_SECONDS = 60  # ... in this window; the device retries after ErrorDelay (30 s)
+MAX_ATTLOG_LINES = 10000  # punches kept from one request; the rest needs a Full Sync
+MAX_PUNCH_AGE_DAYS = 366  # older punches are dropped
+MAX_PUNCH_FUTURE = timedelta(days=1)  # punches later than now + this are dropped (clock skew allowance)
 
 ATTLOG_LINE = re.compile(
 	r"^\s*(?P<pin>[^\t ]+)[\t ]+(?P<ts>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?)"
@@ -66,6 +76,8 @@ def handle(path: str) -> tuple[str, int]:
 	if not ip_allowed(ip):
 		# Same reply as an unknown serial number: nothing stored, nothing revealed.
 		return "OK", 200
+	if rate_limited(sn, ip):
+		return "ERROR: too many requests", 429
 
 	device = frappe.db.get_value(
 		DEVICE_DOCTYPE,
@@ -135,13 +147,24 @@ def receive_data(device, args, body: str) -> str:
 	table = (args.get("table") or "").upper()
 
 	if table == "ATTLOG":
-		records = parse_attlog(body)
+		records, truncated = parse_attlog(body)
+		records, out_of_range = within_time_window(records)
 		result = ingest_records(device.name, records)
-		values = {"last_sync_status": f"{now_datetime():%Y-%m-%d %H:%M:%S} push: {result['received']} received, {result['new']} new"}
-		if args.get("Stamp"):
+		status = f"{now_datetime():%Y-%m-%d %H:%M:%S} push: {result['received']} received, {result['new']} new"
+		if out_of_range:
+			status += f", {out_of_range} ignored (timestamp out of range)"
+		if truncated:
+			status += f", only the first {MAX_ATTLOG_LINES} lines kept — run a Full Sync"
+			frappe.log_error(
+				title="ZKTeco push: too many punches in one request",
+				message=f"Device {device.name} sent more than {MAX_ATTLOG_LINES} lines in one request; the rest were "
+				"not stored. Run a Full Sync from the device to fetch them.",
+			)
+		values = {"last_sync_status": status}
+		if args.get("Stamp") and not truncated:  # don't mark punches we dropped as received
 			values["attlog_stamp"] = args.get("Stamp")
 		frappe.db.set_value(DEVICE_DOCTYPE, device.name, values, update_modified=False)
-		return f"OK: {len(records)}"
+		return f"OK: {len(records) + out_of_range}"
 
 	if table == "OPTIONS" and body:
 		frappe.db.set_value(DEVICE_DOCTYPE, device.name, "device_info", escape_html(body[:2000]), update_modified=False)
@@ -150,9 +173,12 @@ def receive_data(device, args, body: str) -> str:
 	return "OK"
 
 
-def parse_attlog(body: str) -> list[dict]:
+def parse_attlog(body: str) -> tuple[list[dict], bool]:
+	"""Punches in an ATTLOG body (at most MAX_ATTLOG_LINES) and whether lines were cut off."""
 	records = []
-	for line in (body or "").splitlines():
+	lines = (body or "").splitlines()
+	truncated = len(lines) > MAX_ATTLOG_LINES
+	for line in lines[:MAX_ATTLOG_LINES]:
 		m = ATTLOG_LINE.match(line)
 		if not m:
 			continue
@@ -167,7 +193,30 @@ def parse_attlog(body: str) -> list[dict]:
 				"verify_type": cint(m.group("verify")),
 			}
 		)
-	return records
+	return records, truncated
+
+
+def within_time_window(records: list[dict]) -> tuple[list[dict], int]:
+	"""Drop punches more than MAX_PUNCH_FUTURE ahead of now or older than MAX_PUNCH_AGE_DAYS."""
+	now = now_datetime()
+	earliest, latest = now - timedelta(days=MAX_PUNCH_AGE_DAYS), now + MAX_PUNCH_FUTURE
+	kept = []
+	for r in records:
+		try:
+			ts = get_datetime(r["timestamp"])
+		except Exception:
+			continue
+		if earliest <= ts <= latest:
+			kept.append(r)
+	return kept, len(records) - len(kept)
+
+
+def rate_limited(sn: str, ip: str) -> bool:
+	"""Same counter pattern as frappe.rate_limiter, keyed by serial number + IP address."""
+	key = frappe.cache.make_key(f"rl:iclock:{sn}:{ip}")
+	if not frappe.cache.get(key):
+		frappe.cache.setex(key, RATE_LIMIT_SECONDS, 0)
+	return frappe.cache.incrby(key, 1) > RATE_LIMIT_REQUESTS
 
 
 def pop_command(device) -> str:
