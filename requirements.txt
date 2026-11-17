@@ -1,1 +1,6 @@
 # frappe -- https://github.com/frappe/frappe is installed via 'bench init'
+#
+# Locked Python dependencies of mobility_hr (bench installs from pyproject.toml, where the version
+# is pinned). Verify an environment against the audited release with:
+#   env/bin/pip install --require-hashes --no-deps -r apps/mobility_hr/requirements.txt
+pyzk==0.9 --hash=sha256:9dcf0d40e0473c752d04d0af389fdd71ce85a0a9609bb8aca562be9171248170
