@@ -128,3 +128,17 @@ class SecurityTests(unittest.TestCase):
 			set_push_allowlist(1, "")
 		with self.assertRaises(frappe.ValidationError):
 			set_push_allowlist(1, "not-an-ip")
+
+	# F-003: device-supplied text stored raw and rendered as HTML in the desk form
+	def test_f003_device_text_is_escaped(self):
+		device = push_device()
+		set_push_allowlist(0)
+		xss = '<img src=x onerror="alert(1)">'
+		device_request("iclock/registry", "_TSEC0001", xss)
+		self.assertNotIn("<img", frappe.db.get_value("Biometric Device", device, "device_info"))
+		device_request("iclock/devicecmd", "_TSEC0001", xss)
+		self.assertNotIn("<img", frappe.db.get_value("Biometric Device", device, "last_sync_status"))
+		device_request("iclock/getrequest", "_TSEC0001", method="GET", query={"INFO": xss + ",1,2"})
+		self.assertNotIn("<img", frappe.db.get_value("Biometric Device", device, "device_info"))
+		device_request("iclock/cdata", "_TSEC0001", xss, query={"table": "OPTIONS"})
+		self.assertNotIn("<img", frappe.db.get_value("Biometric Device", device, "device_info"))

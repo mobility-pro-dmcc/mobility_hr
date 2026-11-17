@@ -22,7 +22,7 @@ import ipaddress
 import re
 
 import frappe
-from frappe.utils import cint, now_datetime
+from frappe.utils import cint, escape_html, now_datetime
 from frappe.website.page_renderers.base_renderer import BaseRenderer
 from werkzeug.wrappers import Response
 
@@ -144,7 +144,7 @@ def receive_data(device, args, body: str) -> str:
 		return f"OK: {len(records)}"
 
 	if table == "OPTIONS" and body:
-		frappe.db.set_value(DEVICE_DOCTYPE, device.name, "device_info", body[:2000], update_modified=False)
+		frappe.db.set_value(DEVICE_DOCTYPE, device.name, "device_info", escape_html(body[:2000]), update_modified=False)
 
 	# OPERLOG, ATTPHOTO, USERINFO, BIODATA ... are acknowledged but not needed for attendance.
 	return "OK"

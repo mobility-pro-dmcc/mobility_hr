@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 
 import frappe
-from frappe.utils import add_days, cint, get_datetime, now_datetime
+from frappe.utils import add_days, cint, escape_html, get_datetime, now_datetime
 
 PUSH = "Push (ADMS / Cloud Server)"
 PULL = "Pull (TCP/IP)"
@@ -228,7 +228,8 @@ def touch_device(device_name: str, ip: str | None = None, **extra):
 	cache_key = f"biometric_device_seen::{device_name}"
 	if not extra and frappe.cache.get_value(cache_key, expires=True):
 		return
-	values = {"last_activity": now_datetime(), **extra}
+	# Device-supplied text (INFO, registry/command bodies) is shown in the desk form: store it escaped.
+	values = {"last_activity": now_datetime(), **{k: escape_html(v) if isinstance(v, str) else v for k, v in extra.items()}}
 	if ip:
 		values["last_ip"] = ip
 	frappe.db.set_value(DEVICE_DOCTYPE, device_name, values, update_modified=False)
