@@ -2,6 +2,10 @@
 
 Hr rules for Mobility
 
+### Security incidents
+
+See [INCIDENT_RESPONSE.md](INCIDENT_RESPONSE.md) (forged punches, compromised attendance devices).
+
 ### Installation
 
 You can install this app using the [bench](https://github.com/frappe/bench) CLI:
