@@ -29,6 +29,26 @@ def make_user(email, roles):
 	return email
 
 
+def make_employee(label, user):
+	"""Employee linked to `user` (no shift / handbook needed for request permission checks)."""
+	name = frappe.db.get_value("Employee", {"first_name": P + label}, "name")
+	if not name:
+		name = frappe.get_doc(
+			{
+				"doctype": "Employee",
+				"first_name": P + label,
+				"gender": frappe.db.get_value("Gender", {}, "name"),
+				"date_of_birth": "1990-01-01",
+				"date_of_joining": "2024-06-01",
+				"company": frappe.db.get_value("Company", {}, "name"),
+				"status": "Active",
+				"user_id": user,
+				"create_user_permission": 0,
+			}
+		).insert(ignore_permissions=True).name
+	return name
+
+
 def push_device(serial="_TSEC0001"):
 	name = P + serial
 	if not frappe.db.exists("Biometric Device", name):
@@ -180,3 +200,66 @@ class SecurityTests(unittest.TestCase):
 			self.assertEqual(device_request("iclock/cdata", "_TSEC0001", many, query={"table": "ATTLOG", "Stamp": "99"}), ("OK: 2", 200))
 		self.assertEqual(frappe.db.count("Biometric Attendance Log", {"device": device}), 3)  # 1 + first 2 lines
 		self.assertEqual(frappe.db.get_value("Biometric Device", device, "attlog_stamp"), "77")  # not advanced
+
+	# F-006: Employee role could read/edit any employee's Checkin Request / Employee Permission
+	def request_fixture(self):
+		self.user_a = make_user("_t_sec_a@example.com", ["Employee"])
+		self.user_b = make_user("_t_sec_b@example.com", ["Employee"])
+		self.manager = make_user("_t_sec_mgr@example.com", ["Employee"])  # approver, not HR
+		self.emp_a = make_employee("A", self.user_a)
+		self.emp_b = make_employee("B", self.user_b)
+		make_employee("Manager", self.manager)  # approvers are employees too
+
+		def checkin(employee, approver=None):
+			return frappe.get_doc(
+				{"doctype": "Checkin Request", "employee": employee, "date": "2026-10-05", "time": "09:00:00",
+				 "reason": "forgot", "approver": approver}
+			).insert(ignore_permissions=True)
+
+		def permission(employee, approver=None):
+			return frappe.get_doc(
+				{"doctype": "Employee Permission", "employee": employee, "permission_type": "Late Arrival",
+				 "repetition_type": "One-time", "from_date": "2026-10-05", "start_time": "09:00:00",
+				 "end_time": "10:00:00", "reason": "doctor", "approver": approver}
+			).insert(ignore_permissions=True)
+
+		return checkin, permission
+
+	def test_f006_employees_see_only_their_own_requests(self):
+		checkin, permission = self.request_fixture()
+		for make in (checkin, permission):
+			a_doc, b_doc = make(self.emp_a), make(self.emp_b, approver=self.manager)
+			dt = a_doc.doctype
+			self.assertTrue(frappe.has_permission(dt, "read", doc=a_doc, user=self.user_a))
+			self.assertFalse(frappe.has_permission(dt, "read", doc=b_doc, user=self.user_a))
+			self.assertFalse(frappe.has_permission(dt, "write", doc=b_doc, user=self.user_a))
+			self.assertTrue(frappe.has_permission(dt, "read", doc=b_doc, user=self.manager))  # approver
+			self.assertFalse(frappe.has_permission(dt, "read", doc=a_doc, user=self.manager))
+			self.assertTrue(frappe.has_permission(dt, "read", doc=b_doc, user="Administrator"))
+
+			frappe.set_user(self.user_a)
+			listed = frappe.get_list(dt, filters={"name": ["in", [a_doc.name, b_doc.name]]}, pluck="name")
+			self.assertEqual(listed, [a_doc.name])
+			frappe.set_user("Administrator")
+
+	def test_f006_employees_cannot_write_hr_fields(self):
+		checkin, permission = self.request_fixture()
+		frappe.set_user(self.user_a)
+		for doctype, extra in (
+			("Checkin Request", {"date": "2026-10-06", "time": "09:00:00", "reason": "forgot"}),
+			("Employee Permission", {"permission_type": "Late Arrival", "repetition_type": "One-time",
+				"from_date": "2026-10-06", "start_time": "09:00:00", "end_time": "10:00:00", "reason": "doctor"}),
+		):
+			with self.assertRaises(frappe.PermissionError):  # for someone else
+				frappe.get_doc({"doctype": doctype, "employee": self.emp_b, **extra}).insert()
+			doc = frappe.get_doc({"doctype": doctype, "employee": self.emp_a, "status": "Approved",
+				"approved_by": "Administrator", **extra}).insert()
+			self.assertEqual((doc.status, doc.approved_by), ("Open", None))  # cannot self-approve on create
+
+			doc.approved_by = "Administrator"
+			doc.save()
+			self.assertIsNone(frappe.db.get_value(doctype, doc.name, "approved_by"))
+			doc.employee = self.emp_b
+			with self.assertRaises(frappe.PermissionError):
+				doc.save()
+		frappe.set_user("Administrator")

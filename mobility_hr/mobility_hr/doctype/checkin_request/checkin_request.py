@@ -19,6 +19,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, get_datetime, get_time, getdate, now_datetime
 
+from mobility_hr.hr_policy.access import guard_fields
 from mobility_hr.hr_policy.handbook import get_handbook
 from mobility_hr.hr_policy.periods import get_period_for_date, handbook_start_day
 
@@ -32,6 +33,7 @@ class CheckinRequest(Document):
 		return datetime.combine(getdate(self.date), get_time(self.time))
 
 	def validate(self):
+		guard_fields(self)
 		self.validate_time()
 		self.validate_status_change()
 		if self.status in ("Open", "Approved") and self.docstatus < 2:

@@ -324,3 +324,13 @@ web_include_js = [_asset("js/mobility_website.js")]
 extend_bootinfo = ["mobility_hr.branding.boot_session"]
 update_website_context = ["mobility_hr.branding.website_context"]
 before_request = ["mobility_hr.branding.skip_page_cache_for_users"]
+
+# Employees see/edit only their own requests (or ones they approve) — see hr_policy/access.py
+has_permission = {
+	"Checkin Request": "mobility_hr.hr_policy.access.has_permission",
+	"Employee Permission": "mobility_hr.hr_policy.access.has_permission",
+}
+permission_query_conditions = {
+	"Checkin Request": "mobility_hr.hr_policy.access.checkin_request_query_conditions",
+	"Employee Permission": "mobility_hr.hr_policy.access.employee_permission_query_conditions",
+}

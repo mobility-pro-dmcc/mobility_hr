@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, get_time, getdate, now_datetime
 
 from mobility_hr.hr_policy import permissions as svc
+from mobility_hr.hr_policy.access import guard_fields
 from mobility_hr.hr_policy.handbook import get_handbook
 from mobility_hr.hr_policy.periods import get_period_for_date, handbook_start_day, iter_dates
 
@@ -15,6 +16,7 @@ HR_ROLES = ("HR Manager", "HR User", "System Manager")
 
 class EmployeePermission(Document):
 	def validate(self):
+		guard_fields(self)
 		if self.repetition_type == "One-time" or not self.to_date:
 			self.to_date = self.from_date
 		if getdate(self.to_date) < getdate(self.from_date):
