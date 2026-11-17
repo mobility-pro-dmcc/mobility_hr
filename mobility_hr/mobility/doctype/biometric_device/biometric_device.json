@@ -118,11 +118,11 @@
    "fieldtype": "Column Break"
   },
   {
-   "default": "0",
-   "description": "Device Comm Key (Menu › Comm. › Connection). 0 if not set.",
+   "description": "Device Comm Key (Menu › Comm. › Connection). Leave empty if not set. Stored encrypted; visible to HR Manager and System Manager only.",
    "fieldname": "comm_password",
-   "fieldtype": "Int",
-   "label": "Comm Key / Password"
+   "fieldtype": "Password",
+   "label": "Comm Key / Password",
+   "permlevel": 1
   },
   {
    "default": "15",
@@ -250,7 +250,7 @@
    "link_fieldname": "device"
   }
  ],
- "modified": "2026-11-05 10:00:00.000000",
+ "modified": "2026-11-17 19:30:00.000000",
  "modified_by": "Administrator",
  "module": "Mobility",
  "name": "Biometric Device",
@@ -285,6 +285,18 @@
    "read": 1,
    "report": 1,
    "role": "HR User"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "write": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "write": 1,
+   "role": "HR Manager"
   }
  ],
  "sort_field": "modified",

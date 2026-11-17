@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import frappe
+import frappe.client
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
@@ -263,3 +264,24 @@ class SecurityTests(unittest.TestCase):
 			with self.assertRaises(frappe.PermissionError):
 				doc.save()
 		frappe.set_user("Administrator")
+
+	# F-007: device comm key stored as a plain Int readable by HR User
+	def test_f007_comm_key_is_encrypted_and_hr_manager_only(self):
+		from mobility_hr.patches.v1 import encrypt_biometric_comm_key
+
+		device = push_device()
+		meta = frappe.get_meta("Biometric Device").get_field("comm_password")
+		self.assertEqual((meta.fieldtype, meta.permlevel), ("Password", 1))
+
+		# a key left in the column by the old Int field is moved to the encrypted store
+		frappe.db.sql("update `tabBiometric Device` set comm_password = '1234' where name = %s", device)
+		encrypt_biometric_comm_key.execute()
+		self.assertEqual(frappe.db.get_value("Biometric Device", device, "comm_password"), "****")
+		self.assertEqual(frappe.get_doc("Biometric Device", device).get_password("comm_password"), "1234")
+
+		hr_user = make_user("_t_sec_hruser@example.com", ["HR User"])
+		hr_manager = make_user("_t_sec_hrmgr@example.com", ["HR Manager"])
+		frappe.set_user(hr_user)  # can open the device, but not the key field (permlevel 1)
+		self.assertIsNone(frappe.client.get("Biometric Device", device).get("comm_password"))
+		frappe.set_user(hr_manager)  # sees the masked placeholder; the key itself never leaves __Auth
+		self.assertEqual(frappe.client.get("Biometric Device", device).get("comm_password"), "****")

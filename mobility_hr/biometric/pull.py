@@ -22,7 +22,7 @@ def _connect(device):
 		device.ip_address,
 		port=cint(device.port) or 4370,
 		timeout=cint(device.timeout) or 15,
-		password=cint(device.comm_password),
+		password=cint(device.get_password("comm_password", raise_exception=False) or 0),
 		force_udp=bool(device.force_udp),
 		ommit_ping=True,
 	)
