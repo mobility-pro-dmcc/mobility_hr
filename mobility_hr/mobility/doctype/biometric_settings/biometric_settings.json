@@ -9,7 +9,11 @@
   "sync_interval_minutes",
   "schedule_section",
   "schedules",
-  "schedule_help"
+  "schedule_help",
+  "push_security_section",
+  "push_security_warning",
+  "restrict_push_by_ip",
+  "push_allowed_ips"
  ],
  "fields": [
   {
@@ -47,11 +51,35 @@
    "fieldname": "schedule_help",
    "fieldtype": "HTML",
    "options": "<p class=\"text-muted small\">Each row runs once a day at its time (system time zone). Pull devices are read over TCP/IP; Push devices are asked to upload any punches they have not sent yet. Tick <b>Full Sync</b> to re-check the device's whole log (useful once a night). Already-imported punches are never duplicated.</p>"
+  },
+  {
+   "fieldname": "push_security_section",
+   "fieldtype": "Section Break",
+   "label": "Push Device Security"
+  },
+  {
+   "fieldname": "push_security_warning",
+   "fieldtype": "HTML",
+   "options": "<div class=\"alert alert-warning small\"><b>Off by default.</b> While this is off, anyone on the internet who knows a Push device's serial number can send punches to <code>/iclock/</code> for any employee (Push devices cannot send a password). Turn it on after listing the public IP address(es) your devices connect from. Requests from any other address are ignored: the device gets a plain <code>OK</code> and nothing is stored. If the site is behind another proxy or CDN (e.g. Cloudflare), that proxy must pass the device's real address, otherwise every device appears to come from the proxy.</div>"
+  },
+  {
+   "default": "0",
+   "fieldname": "restrict_push_by_ip",
+   "fieldtype": "Check",
+   "label": "Only Accept Push Devices From Allowed IP Addresses"
+  },
+  {
+   "depends_on": "restrict_push_by_ip",
+   "mandatory_depends_on": "restrict_push_by_ip",
+   "fieldname": "push_allowed_ips",
+   "fieldtype": "Small Text",
+   "label": "Allowed IP Addresses",
+   "description": "One per line: an address (203.0.113.10) or a range in CIDR form (203.0.113.0/24)."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-05 15:00:00.000000",
+ "modified": "2026-11-17 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Mobility",
  "name": "Biometric Settings",

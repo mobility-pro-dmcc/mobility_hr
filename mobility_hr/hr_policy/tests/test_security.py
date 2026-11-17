@@ -4,8 +4,11 @@ Run with the other suites through tests/run.py (one rolled-back transaction).
 """
 
 import unittest
+from unittest import mock
 
 import frappe
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
 
 P = "_T SEC "
 
@@ -23,6 +26,50 @@ def make_user(email, roles):
 		}
 	).insert(ignore_permissions=True)
 	return email
+
+
+def push_device(serial="_TSEC0001"):
+	name = P + serial
+	if not frappe.db.exists("Biometric Device", name):
+		frappe.get_doc(
+			{
+				"doctype": "Biometric Device",
+				"device_name": name,
+				"connection_type": "Push (ADMS / Cloud Server)",
+				"serial_number": serial,
+				"enabled": 1,
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
+def device_request(path, serial, body="", method="POST", ip="198.51.100.7", query=None):
+	"""Call the /iclock push handler the way the web server would."""
+	from mobility_hr.biometric import adms
+
+	builder = EnvironBuilder(
+		path="/" + path,
+		method=method,
+		query_string={"SN": serial, **(query or {})},
+		data=body,
+		headers={"X-Forwarded-For": ip},
+		environ_base={"REMOTE_ADDR": "127.0.0.1"},
+	)
+	saved = getattr(frappe.local, "request", None)
+	frappe.local.request = Request(builder.get_environ())
+	try:
+		with mock.patch("mobility_hr.biometric.processing.enqueue_processing"):
+			return adms.handle(path)
+	finally:
+		frappe.local.request = saved
+
+
+def set_push_allowlist(enabled, ips=""):
+	settings = frappe.get_single("Biometric Settings")
+	settings.restrict_push_by_ip = enabled
+	settings.push_allowed_ips = ips
+	settings.save(ignore_permissions=True)
+	frappe.clear_document_cache("Biometric Settings", "Biometric Settings")
 
 
 class SecurityTests(unittest.TestCase):
@@ -54,3 +101,30 @@ class SecurityTests(unittest.TestCase):
 		):
 			with self.assertRaises(frappe.PermissionError):
 				call()
+
+	# F-002: /iclock push accepted from anywhere for a known serial number
+	def test_f002_push_ip_allowlist(self):
+		device = push_device()
+		punch = "4242\t2026-10-05 09:00:00\t0\t1\n"
+		logs = lambda: frappe.db.count("Biometric Attendance Log", {"device": device})
+
+		set_push_allowlist(0)  # default: off → accepted from any address
+		self.assertEqual(device_request("iclock/cdata", "_TSEC0001", punch, query={"table": "ATTLOG"}), ("OK: 1", 200))
+		self.assertEqual(logs(), 1)
+
+		set_push_allowlist(1, "203.0.113.0/24\n192.0.2.10")
+		blocked = device_request("iclock/cdata", "_TSEC0001", "4242\t2026-10-06 09:00:00\t0\t1\n", query={"table": "ATTLOG"})
+		self.assertEqual(blocked, ("OK", 200))  # same reply as an unknown serial
+		self.assertEqual(logs(), 1)  # nothing stored
+		handshake = device_request("iclock/cdata", "_TSEC0001", method="GET", ip="198.51.100.7")
+		self.assertNotIn("GET OPTION", handshake[0])  # no oracle for registered serials
+
+		allowed = device_request("iclock/cdata", "_TSEC0001", "4242\t2026-10-06 09:00:00\t0\t1\n", query={"table": "ATTLOG"}, ip="203.0.113.44")
+		self.assertEqual(allowed, ("OK: 1", 200))
+		self.assertEqual(logs(), 2)
+
+	def test_f002_allowlist_validation(self):
+		with self.assertRaises(frappe.ValidationError):
+			set_push_allowlist(1, "")
+		with self.assertRaises(frappe.ValidationError):
+			set_push_allowlist(1, "not-an-ip")

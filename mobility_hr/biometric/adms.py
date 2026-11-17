@@ -13,10 +13,12 @@ The device is configured with this server's address and talks plain HTTP to:
 
 Some firmware appends ".aspx" to these paths; that is handled too.
 The device does not authenticate, so only serial numbers registered (and enabled) as a
-Biometric Device are accepted. Unknown serial numbers are remembered so they can be
+Biometric Device are accepted, and — when Biometric Settings › "Only Accept Push Devices From
+Allowed IP Addresses" is on — only from the listed addresses. Unknown serial numbers are remembered so they can be
 picked when creating the device in the desk.
 """
 
+import ipaddress
 import re
 
 import frappe
@@ -60,13 +62,17 @@ def handle(path: str) -> tuple[str, int]:
 	if not sn:
 		return "ERROR: missing SN", 400
 
+	ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+	if not ip_allowed(ip):
+		# Same reply as an unknown serial number: nothing stored, nothing revealed.
+		return "OK", 200
+
 	device = frappe.db.get_value(
 		DEVICE_DOCTYPE,
 		{"serial_number": sn, "connection_type": PUSH},
 		["name", "enabled", "attlog_stamp", "pending_command", "command_id"],
 		as_dict=True,
 	)
-	ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
 
 	if not device or not device.enabled:
 		if not device:
@@ -183,6 +189,28 @@ def format_info(info: str) -> str:
 	parts = info.split(",")
 	lines = [f"{label}: {value}" for label, value in zip(labels, parts) if value]
 	return "\n".join(lines) or info[:2000]
+
+
+def parse_ip_allowlist(text: str | None) -> list:
+	"""Biometric Settings › Allowed IP Addresses → networks. Raises ValueError for a bad entry."""
+	networks = []
+	for entry in (text or "").replace(",", "\n").splitlines():
+		entry = entry.strip()
+		if entry:
+			networks.append(ipaddress.ip_network(entry, strict=False))
+	return networks
+
+
+def ip_allowed(ip: str) -> bool:
+	"""True unless Biometric Settings restricts Push devices to allowed IP addresses and `ip` is not one."""
+	settings = frappe.get_cached_doc("Biometric Settings")
+	if not settings.restrict_push_by_ip:
+		return True
+	try:
+		address = ipaddress.ip_address(ip)
+		return any(address in network for network in parse_ip_allowlist(settings.push_allowed_ips))
+	except ValueError:
+		return False
 
 
 def remember_unknown_device(sn: str, ip: str, endpoint: str):
